@@ -1,6 +1,31 @@
 # Custom Scene Creator navmesh work — agent handoff
 
-Last updated: 2026-09-11 (America/New_York; CSC 1.0.5 development line)
+Last updated: 2026-10-07 (America/New_York; CSC 1.0.8)
+
+## Baker changes since 1.0.5, and the doc audit — 2026-10-07
+
+Driven by real Homesteads layouts (44 s bakes, 76 skips). Current behaviour, all in `NavMesh/`:
+
+- **Edge-key hashing** (`NavMeshEdgeKey`): `(low<<32)|high` keys hashed by Int64's XOR-of-halves
+  collided quadratically; SplitMix64 comparer took a bake from 44 s to under 1 s.
+- **Footprint merge** (`NavMeshFootprintMerge`): footprints within 1.5 m are unioned (grid closing,
+  Moore trace, Douglas-Peucker); a merge that grows area too much is rejected and logged
+  "Kept separate". The planner cannot cut a footprint touching an existing hole - this is the fix.
+- **Passage subtraction**: ground-level elevated routes are subtracted from the footprint they pass
+  through (`PassageClearance` 1.2 m); a route covering the whole footprint means it is the object's
+  top, so the footprint is cut whole.
+- **Recovery**: a refused group is halved and committed as independent panels.
+- **Ordering**: sloped outlines build before decks; same-height decks merge (`DeckMergeSeparation`).
+- **Warnings**: `WarnAboutUncutElevations` names elevated outlines with no cutout beneath.
+- **Format**: NMG7 is refused with the signature named in the error.
+- N-gon footprints are audited by centroid + corners.
+
+Doc/tool audit (2026-10-07): manual, README, MOD_INTEGRATION and tools/README_NAVMESH updated to
+match the above; Draw Cutout and audit markers moved off red/amber (colour-blind author) to
+orange-solid / blue-dashed / white-selected; `csc.navtest` now uses the baked test slot with project
+objects (it previously opened the untouched base scene); `navtest_at` parses invariant-culture.
+The Python writers are inspection/regression tools only - they do none of the merge/subtract/recovery
+steps and will not match an in-game bake.
 
 ## Node-drawn, elevation-aware cutout tool — 2026-09-11
 

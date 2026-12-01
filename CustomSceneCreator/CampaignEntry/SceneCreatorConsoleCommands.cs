@@ -140,7 +140,7 @@ namespace CustomSceneCreator.CampaignEntry {
                     lines.Add("Nothing to fix.");
                 } else {
                     lines.Add("Findings are marked in the scene with rings and masts - "
-                              + "red breaks movement, amber is worth a look. "
+                              + "solid orange breaks movement, dashed blue is worth a look. "
                               + "Run csc.navmesh_audit_clear to hide them.");
                     // Serious findings first: the list can be long on a busy scene, and the things
                     // that break movement should not be below the things that merely take up space.
@@ -194,11 +194,22 @@ namespace CustomSceneCreator.CampaignEntry {
             try {
                 (var playerPos, var enemyPos) = NavMeshTestBattleLogic.DerivePositionsFromProject(project);
 
+                // Run on the reusable test slot, with the project's objects, exactly like Raid-Scale
+                // Battle. Opening project.TargetScene directly - which this command used to do -
+                // loads the base map's untouched navmesh and none of the placed buildings, so it
+                // tested a scene the bake had never touched.
+                string? slot = CscNavMeshTestSlot.Prepare(project);
+                if (slot == null) {
+                    return "Could not publish the project's bake into the test slot. If this is the first "
+                           + "run after installing or updating CSC, restart Bannerlord once. "
+                           + "See CustomSceneCreator.trace.log.";
+                }
+
                 Mission? mission = NavMeshTestMission.Open(
-                    project.TargetScene, project.SceneLevels, playerPos, enemyPos, enemyCount);
+                    slot, project.SceneLevels ?? "", playerPos, enemyPos, enemyCount, project);
 
                 return mission != null
-                    ? $"Opening navmesh-test battle on '{project.TargetScene}' — {enemyCount} enemies. " +
+                    ? $"Opening navmesh-test battle on '{project.TargetScene}' (baked test slot) — {enemyCount} enemies. " +
                       $"Player: ({playerPos.x:0.#},{playerPos.y:0.#})  " +
                       $"Enemies: ({enemyPos.x:0.#},{enemyPos.y:0.#})"
                     : $"Failed to open battle on '{project.TargetScene}'. See CustomSceneCreator.trace.log.";
@@ -226,8 +237,11 @@ namespace CustomSceneCreator.CampaignEntry {
             }
 
             string scene = args[0];
-            if (!float.TryParse(args[1], out float px) || !float.TryParse(args[2], out float py)
-                || !float.TryParse(args[3], out float ex) || !float.TryParse(args[4], out float ey)) {
+            // Invariant culture: on a comma-decimal system "750.5" would otherwise fail to parse.
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            var ns = System.Globalization.NumberStyles.Float;
+            if (!float.TryParse(args[1], ns, ci, out float px) || !float.TryParse(args[2], ns, ci, out float py)
+                || !float.TryParse(args[3], ns, ci, out float ex) || !float.TryParse(args[4], ns, ci, out float ey)) {
                 return "Could not parse coordinates. Use numeric values for px py ex ey.";
             }
 

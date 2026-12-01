@@ -137,6 +137,57 @@ namespace CustomSceneCreator.NavMesh {
             return summary;
         }
 
+        /// <summary>One connected piece of walkable ground.</summary>
+        public sealed class Island {
+            public readonly List<int> Faces = new List<int>();
+            public double Area;
+            public double CenterX, CenterY, CenterZ;
+        }
+
+        /// <summary>Every connected piece of the mesh, largest area first.</summary>
+        public static List<Island> Islands(NavMeshData data) {
+            int faceCount = data.Faces.Count;
+            var regions = new int[faceCount];
+            for (int i = 0; i < faceCount; i++) regions[i] = i;
+            var firstFaceForEdge = new Dictionary<uint, int>();
+            for (int faceIndex = 0; faceIndex < faceCount; faceIndex++) {
+                foreach (uint edgeIndex in data.Faces[faceIndex].Edges) {
+                    if (!firstFaceForEdge.TryGetValue(edgeIndex, out int other)) firstFaceForEdge[edgeIndex] = faceIndex;
+                    else if (other != faceIndex) Union(regions, faceIndex, other);
+                }
+            }
+
+            var byRoot = new Dictionary<int, Island>();
+            for (int faceIndex = 0; faceIndex < faceCount; faceIndex++) {
+                int root = Find(regions, faceIndex);
+                if (!byRoot.TryGetValue(root, out Island island)) byRoot[root] = island = new Island();
+                island.Faces.Add(faceIndex);
+
+                NavFace face = data.Faces[faceIndex];
+                double area = 0, cx = 0, cy = 0, cz = 0;
+                int n = face.Vertices.Length;
+                for (int i = 0; i < n; i++) {
+                    NavVertex a = data.Vertices[(int)face.Vertices[i]];
+                    NavVertex b = data.Vertices[(int)face.Vertices[(i + 1) % n]];
+                    area += (double)a.X * b.Y - (double)b.X * a.Y;
+                    cx += a.X; cy += a.Y; cz += a.Z;
+                }
+                area = Math.Abs(area) * 0.5;
+                island.Area += area;
+                island.CenterX += cx / n * area;
+                island.CenterY += cy / n * area;
+                island.CenterZ += cz / n * area;
+            }
+
+            var result = new List<Island>(byRoot.Values);
+            foreach (Island island in result) {
+                double weight = island.Area > 0 ? island.Area : 1;
+                island.CenterX /= weight; island.CenterY /= weight; island.CenterZ /= weight;
+            }
+            result.Sort((left, right) => right.Area.CompareTo(left.Area));
+            return result;
+        }
+
         /// <summary>Union-find root, with path compression so repeated lookups stay flat.</summary>
         private static int Find(int[] regions, int index) {
             while (regions[index] != index) {

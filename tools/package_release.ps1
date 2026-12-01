@@ -7,7 +7,7 @@
     Anyone who got two of the three had a broken install or no documentation, and there was nothing
     in the zip to say which version it was. This produces one file:
 
-        CustomSceneCreator-v1.0.5.zip
+        CustomSceneCreator-v<version>.zip
           CustomSceneCreator/          <- drop this straight into Modules
           USER_MANUAL.htm
           MOD_INTEGRATION.md            <- using exports in another mod
@@ -133,11 +133,10 @@ try {
     # one look like an option among equals.
     $toolsOut = Join-Path $staging 'tools'
     New-Item -ItemType Directory -Force -Path $toolsOut | Out-Null
-    foreach ($file in @('bake_scene.py', 'bake_config.json', 'README_BAKE.md',
-                        'navmesh_inspect.py', 'navmesh_cutout.py', 'navmesh_addition_plan.py',
-                        'navmesh_apply_cutout.py', 'navmesh_apply_addition.py',
-                        'navmesh_workflow.py', 'validate_navmeshes.py',
-                        'check_scene_folders.py', 'README_NAVMESH.md')) {
+    # The same user-facing set build.bat puts in Dist\tools. The navmesh_*.py scripts are developer
+    # inspection tools since navmesh editing moved into CSC (1.0.8), and are not shipped.
+    foreach ($file in @('README_TOOLS.txt', 'check_scene_folders.py',
+                        'bake_scene.py', 'bake_config.json', 'README_BAKE.md')) {
         $source = Join-Path $scriptDir $file
         if (Test-Path $source) { Copy-Item $source $toolsOut }
     }
@@ -197,10 +196,11 @@ TOOLS
   tools\bake_scene.py post-processes an export. You do not need it to start -
   see tools\README_BAKE.md.
 
-  Navmesh authoring and release baking are built into CSC. Use Cutout, Add Area,
-  and Elevated Navmesh, then Save or Rebake Navmesh. The tools\navmesh_*.py
-  scripts are advanced inspection/regression utilities; they do not apply
-  elevated routes. Read tools\README_NAVMESH.md before using them.
+  tools\check_scene_folders.py finds the scene-folder mistakes that leave a
+  scene where nobody can walk or fight. tools\README_TOOLS.txt lists them all.
+
+  Navmesh editing is built into CSC: Cutout, Add Area and Elevated Navmesh,
+  then Save or Rebake Navmesh.
 
   PowerShell scripts here must be run as:
       powershell -ExecutionPolicy Bypass -File <script>.ps1

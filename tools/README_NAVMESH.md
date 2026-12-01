@@ -1,15 +1,25 @@
 # Advanced navmesh inspection tools
 
 These Python 3 tools inspect and regression-test Bannerlord NMG8/NMG9 navmesh files without loading
-the game. They are an advanced companion to Custom Scene Creator 1.0.5, not the normal authoring
+the game. They are an advanced companion to Custom Scene Creator (1.0.8), not the normal authoring
 workflow.
 
-For ordinary work, author **Cutout**, **Add Area**, and **Elevated Navmesh** inside CSC, save the
-project, and use **Rebake Navmesh**. CSC's C# baker is the authoritative implementation and is the
-only tool here that supports elevated stairs, ramps, tunnels, bridges, platforms, and wall walks.
+For ordinary work, author **Object Cutout**, **Draw Cutout**, **Add Navmesh Area**, and
+**Elevated Navmesh** inside CSC, save the project, and use **Rebake Navmesh**. CSC's C# baker is the
+authoritative implementation and is the only tool that supports elevated stairs, ramps, tunnels,
+bridges, platforms, and wall walks.
 
-The Python writers support solid cutouts and terrain-sampled ground additions. They do **not** apply
-the manifest's elevated routes.
+The Python writers apply each manifest cutout on its own, plus terrain-sampled ground additions.
+They do **not** reproduce what the C# baker does around those cuts, so their output will differ from
+an in-game bake on any dense layout:
+
+- no elevated routes (the manifest's `Ramps`);
+- no merging of footprints closer than 1.5 m - the main reason neighbouring cuts fail;
+- no passage subtraction for gates and tunnels, and no cut-whole when a route covers a footprint;
+- no halving retry for a refused footprint.
+
+Use them to inspect a file, compare two bakes, or regression-test the format code - not to produce
+navmesh you ship.
 
 ## Safety
 
@@ -17,7 +27,8 @@ the manifest's elevated routes.
 - Writers refuse to overwrite their input or an existing output.
 - A `navmesh.bin` belongs to one exact scene and terrain. Never transplant it to another map.
 - Test candidates in an isolated scene before using them in a campaign module.
-- NMG8 and NMG9 are supported; older revisions are detected and rejected.
+- NMG8 and NMG9 are supported; older revisions (NMG7, used by a few multiplayer, test, and interior
+  scenes) are detected and rejected. The in-game baker refuses them the same way.
 
 ## Inspect and compare
 
@@ -95,7 +106,7 @@ clusters spanning multiple face groups. Use the in-game C# baker for release out
 ## Automated tests
 
 ```powershell
-python -m unittest discover -s tools -p "test_navmesh*.py" -v
+python -m unittest discover -s tools -p "test_*.py" -v
 ```
 
 The suite covers NMG decoding/encoding, exact round trips, overwrite refusal, cutout geometry,

@@ -338,7 +338,8 @@ for i, note in enumerate([
     text(NOTE2_X, LEG_Y + 396 + i * 25, note, size=14, fill=INK, anchor="start")
 
 # Footer
-text(W / 2, H - 18, "Edit modes cycle with  \\  :  Off → Build → Delete → Move → Script",
+text(W / 2, H - 18, "Edit modes cycle with  \\  :  Off → Build → Delete → Move → Script → Navmesh → "
+     "Object Cutout → Draw Cutout → Add Area → Elevated",
      size=16, fill=INK, weight="600")
 
 out.append("</svg>")

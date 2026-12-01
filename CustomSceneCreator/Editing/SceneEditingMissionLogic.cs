@@ -1921,8 +1921,8 @@ namespace CustomSceneCreator.Editing {
                     NavMeshSpatialIndex.Reset();
                     EditorHud.ShowMessage(
                         $"Draw cutout area. Click perimeter corners on the physical surface, then press " +
-                        $"{Keys.Describe(Keys.PlaceAlt)} to close it. Red nodes and edges are removed " +
-                        "from navmesh only at the clicked elevation. Click a saved node to move it; Delete removes it.");
+                        $"{Keys.Describe(Keys.PlaceAlt)} to close it. The orange outline is removed " +
+                        "from navmesh only at the clicked elevation; dashed means not yet closed. Click a saved node to move it; Delete removes it.");
                     break;
             }
 
@@ -2073,7 +2073,7 @@ namespace CustomSceneCreator.Editing {
                     string detail = existing != null
                         ? $"{Keys.Describe(Keys.Place)} to remove this requirement"
                         : cursor.IsValid
-                            ? "Move the cursor outside the green navmesh"
+                            ? "Move the cursor off the drawn navmesh wireframe"
                             : $"{Keys.Describe(Keys.Place)} to add a 4 m navmesh-needed area";
                     int count = project?.NavMeshRequirements?.Count ?? 0;
                     string nearest = cursor.IsValid
@@ -2124,16 +2124,16 @@ namespace CustomSceneCreator.Editing {
                         ? $"{Keys.Describe(Keys.Place)} moves selected corner • Delete removes it"
                         : active?.IsDraft == true
                             ? $"{Keys.Describe(Keys.Place)} adds the next perimeter corner"
-                            : $"{Keys.Describe(Keys.Place)} starts a red perimeter outline";
+                            : $"{Keys.Describe(Keys.Place)} starts an orange perimeter outline";
                     string finish = active?.IsDraft == true
                         ? $"{Keys.Describe(Keys.PlaceAlt)} closes with 3+ corners"
                         : nearby != null
-                            ? "Click a red dot to select it"
+                            ? "Click an orange corner to select it"
                             : "Click the physical surface around the area AI must not enter";
                     int count = project?.NavMeshCutouts?.Count(c => c.IsFreeform) ?? 0;
                     status.Set("DRAW CUTOUT AREA", primary,
                         detail + $"   •   {count} saved drawn cutout(s)", UI.StatusTone.NavMesh,
-                        finish + "   •   red cross = next corner and its exact elevation");
+                        finish + "   •   orange cross = next corner and its exact elevation");
                     break;
                 }
             }
@@ -2403,7 +2403,7 @@ namespace CustomSceneCreator.Editing {
                 NavMeshPolygonCutoutAuthoring.SetPoint(
                     _activePolygonCutout, _selectedPolygonCutoutPoint, _positionLookingAt);
                 _isDirty = true;
-                EditorHud.ShowMessage("Moved the selected cutout corner. Click another red dot to select it.");
+                EditorHud.ShowMessage("Moved the selected cutout corner. Click another orange corner to select it.");
                 _selectedPolygonCutoutPoint = -1;
                 return;
             }
@@ -2436,7 +2436,7 @@ namespace CustomSceneCreator.Editing {
             NavMeshPolygonCutoutAuthoring.AppendPoint(_activePolygonCutout, _positionLookingAt);
             _isDirty = true;
             int pointNumber = NavMeshPolygonCutoutAuthoring.PointCount(_activePolygonCutout);
-            EditorHud.ShowMessage($"Added red cutout corner {pointNumber}. Continue around the perimeter, then press F.");
+            EditorHud.ShowMessage($"Added cutout corner {pointNumber}. Continue around the perimeter, then press F.");
         }
 
         private void DeleteSelectedPolygonCutoutPoint() {
@@ -2462,12 +2462,12 @@ namespace CustomSceneCreator.Editing {
                 return;
             }
             if (_activePolygonCutout == null || !project.NavMeshCutouts.Contains(_activePolygonCutout)) {
-                EditorHud.ShowMessage("No cutout is being traced. Click a saved red dot to edit it, or empty ground to start another.");
+                EditorHud.ShowMessage("No cutout is being traced. Click a saved orange corner to edit it, or empty ground to start another.");
                 return;
             }
             if (!_activePolygonCutout.IsDraft) {
                 _activePolygonCutout = null;
-                EditorHud.ShowMessage("Cutout selection cleared. Click a red dot to edit it, or empty ground to start another.");
+                EditorHud.ShowMessage("Cutout selection cleared. Click an orange corner to edit it, or empty ground to start another.");
                 return;
             }
             int count = NavMeshPolygonCutoutAuthoring.PointCount(_activePolygonCutout);
@@ -2776,7 +2776,7 @@ namespace CustomSceneCreator.Editing {
 
         private void RenderNavMeshPolygonCutoutPlacementGhost() {
             if (_mode != EditMode.NavPolygonCutout || !_positionLookingAt.IsValid) return;
-            const uint PreviewColor = 0xFFFF3030u;
+            const uint PreviewColor = 0xFFFF8C00u;
             Vec3 surface = _positionLookingAt;
             Vec3 raised = surface + new Vec3(0f, 0f, 0.07f);
             const float radius = 0.36f;
@@ -3155,6 +3155,8 @@ namespace CustomSceneCreator.Editing {
                 // rotation applied at construction, which drifts for nested prefabs.
                 entity.SetGlobalFrame(in frame, true);
 
+                AttachEditorHelperIfInvisible(entity, prefabName);
+
                 if (enablePhysics) ApplyPhysicsRecursive(entity);
                 return entity;
             } catch (Exception ex) {
@@ -3167,6 +3169,184 @@ namespace CustomSceneCreator.Editing {
                 // process that never reaches here at all leaves the mark behind.
                 PrefabCrashGuard.End();
             }
+        }
+
+        /// <summary>The editor arrows, used to show an object that has no model of its own.</summary>
+        private const string EditorHelperPrefab = "editor_axis";
+
+        /// <summary>
+        /// Gives a model-less game prefab something to see while editing.
+        ///
+        /// <para>The game's spawn and animation points (sp_merchant, sp_npc_dancing_with_audience,
+        /// sp_notable_preaching_with_listeners, sp_guard and the rest) carry their only mesh behind
+        /// "visible only when editing" - visible in the official editor, never in a running game, which
+        /// is what this editor is. Placed, they were there and saved but could not be seen, so they could
+        /// not be found again to move or delete. Their own hidden arrow is shown; a point with no mesh at
+        /// all gets a set of editor arrows as a child instead. Either shows where it is and which way it
+        /// faces.</para>
+        ///
+        /// <para>Editing only. Exports and saves are written from the project's own list of objects,
+        /// never from the live entity tree, so the arrows can never reach a scene. Editor-authored pack
+        /// markers already have their own proxy mesh and are left alone.</para>
+        /// </summary>
+        private static void AttachEditorHelperIfInvisible(GameEntity entity, string prefabName) {
+            try {
+                Placeable? placeable = PlaceableRegistry.Find(prefabName);
+                if (placeable != null && placeable.ProxyPrefab.Length > 0) {
+                    // A pack marker IS its proxy. Proxies such as editor_axis and editor_cone are
+                    // themselves "visible only when editing", so a marker using one was placed but unseen.
+                    ShowEditorOnlyMeshes(entity);
+                    // An editor-only proxy whose mesh the running game never loaded still shows nothing.
+                    if (!HasAnyMesh(entity)) AttachRuntimeMarker(entity, prefabName);
+                    return;
+                }
+                bool logical = placeable?.IsLogical == true
+                               || prefabName.StartsWith("sp_", StringComparison.OrdinalIgnoreCase);
+                if (!logical) return;
+
+                // Most of the game's points carry their own blue arrow, hidden the same way: show it,
+                // exactly as the official editor would. Only a point with no mesh at all gets ours.
+                _revealedFlags = 0; _revealedMeshes = 0;
+                ShowEditorOnlyMeshes(entity);
+                // One line per placement, so "the arrow does not show" can be told apart from "this build never ran".
+                TraceLogger.Write(nameof(SceneEditingMissionLogic),
+                    $"Editor arrows for '{prefabName}': {_revealedFlags} hidden entity flag(s) cleared, {_revealedMeshes} editor-only mesh(es) " +
+                    $"switched on, has mesh={HasAnyMesh(entity)}.");
+                if (HasAnyMesh(entity)) return;
+                if (AttachRuntimeMarker(entity, prefabName)) return;
+
+                if (!GameEntity.PrefabExists(EditorHelperPrefab)) return;
+                GameEntity helper = GameEntity.Instantiate(entity.Scene, EditorHelperPrefab, MatrixFrame.Identity);
+                if (helper == null) return;
+                MatrixFrame local = MatrixFrame.Identity;
+                helper.SetFrame(ref local);
+                // editor_axis is itself "visible only when editing" - the very flag hiding the point.
+                ShowEditorOnlyMeshes(helper);
+                // autoLocalizeFrame false: identity IS the local frame - on the point, facing its way.
+                entity.AddChild(helper, false);
+            } catch (Exception ex) {
+                TraceLogger.Write(nameof(SceneEditingMissionLogic),
+                    $"Could not show '{prefabName}' with editor arrows: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        /// <summary>A real arrow from the game's own items: always loaded, always drawn in a running game.</summary>
+        private const string RuntimeMarkerMesh = "arrow_bl_f";
+
+        /// <summary>
+        /// Marks a spot that has nothing visible at all with a model the running game is sure to draw: a tall upright
+        /// arrow on the spot, and a short one half a metre IN FRONT of it, so the pair also shows which way the spot faces.
+        ///
+        /// <para>Why not the game's own arrow: the spawn points' arrow_new_icon, and editor_axis and editor_cone, are
+        /// editor assets - the running game does not even load them, so a placed sp_merchant has no mesh to show at all
+        /// (CSC log 12 Oct 2026: "has mesh=False"), and clearing visibility flags cannot help. Editing only, like the
+        /// rest: exports are written from the project's object list, never from the live entity tree.</para>
+        /// </summary>
+        private static bool AttachRuntimeMarker(GameEntity entity, string prefabName) {
+            try {
+                MetaMesh? probe = MetaMesh.GetCopy(RuntimeMarkerMesh, false, true);
+                if (probe == null) return false;
+                GameEntity marker = GameEntity.CreateEmpty(entity.Scene, false, false, false);
+                AddUprightArrow(marker, new Vec3(0f, 0f, 0f), 1.6f);
+                AddUprightArrow(marker, new Vec3(0f, 0.6f, 0f), 0.7f);
+                MatrixFrame local = MatrixFrame.Identity;
+                marker.SetFrame(ref local);
+                entity.AddChild(marker, false);
+                TraceLogger.Write(nameof(SceneEditingMissionLogic), $"'{prefabName}' has no visible model; marked with runtime arrows.");
+                return true;
+            } catch (Exception ex) {
+                TraceLogger.Write(nameof(SceneEditingMissionLogic), $"Runtime marker for '{prefabName}' failed: {ex.GetType().Name}: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>One arrow stood on end, its longest dimension turned to point up, base on the ground.</summary>
+        private static void AddUprightArrow(GameEntity parent, Vec3 at, float height) {
+            MetaMesh? mesh = MetaMesh.GetCopy(RuntimeMarkerMesh, false, true);
+            if (mesh == null) return;
+            BoundingBox box = mesh.GetBoundingBox();
+            Vec3 size = box.max - box.min;
+            Mat3 rotation = Mat3.Identity;
+            float length, low;
+            if (size.x >= size.y && size.x >= size.z) {
+                // Along X: roll it up onto Z.
+                rotation.RotateAboutForward(MathF.PI / 2f);
+                length = size.x; low = -box.max.x;
+            } else if (size.y >= size.z) {
+                // Along Y: tip it up onto Z.
+                rotation.RotateAboutSide(MathF.PI / 2f);
+                length = size.y; low = box.min.y;
+            } else {
+                length = size.z; low = box.min.z;
+            }
+            float scale = length > 0.001f ? height / length : 1f;
+            rotation.ApplyScaleLocal(scale);
+            var frame = new MatrixFrame(rotation, new Vec3(at.x, at.y, at.z - low * scale));
+            GameEntity child = GameEntity.CreateEmpty(parent.Scene, false, false, false);
+            child.AddMultiMesh(mesh);
+            child.SetFrame(ref frame);
+            parent.AddChild(child, false);
+        }
+
+        private static bool HasAnyMesh(GameEntity entity) {
+            try {
+                if (entity.GetMetaMesh(0) != null) return true;
+                foreach (GameEntity child in entity.GetChildren())
+                    if (HasAnyMesh(child)) return true;
+            } catch { }
+            return false;
+        }
+
+        // 1.4.x sets the flags through the property; 1.5.x made the property read-only and added a method.
+        private static readonly System.Reflection.MethodInfo? VisibilityFlagsSetter =
+            typeof(GameEntity).GetProperty(nameof(GameEntity.EntityVisibilityFlags))?.GetSetMethod()
+            ?? typeof(GameEntity).GetMethod("SetEntityVisibilityFlags", new[] { typeof(EntityVisibilityFlags) });
+
+        /// <summary>
+        /// Makes an entity's editor-only meshes, and its children's, draw in a running game.
+        ///
+        /// <para>Two switches hide them, and both must be turned. The entity's "visible only when editing" flag is one.
+        /// The other is on the mesh itself: the game's spawn-point arrows (arrow_new_icon and kin) are drawn only in the
+        /// editor's helper pass, with no "Final" bit in their visibility mask, so clearing the entity flag alone left
+        /// them hidden (Buja, 12 Oct 2026). The mask is changed on a COPY of the meta mesh: the original is shared by
+        /// every scene in this game session, and changing it would put the arrows into real town scenes afterwards.</para>
+        /// </summary>
+        // Counted for the placement log line in AttachEditorHelperIfInvisible.
+        private static int _revealedFlags, _revealedMeshes;
+
+        private static void ShowEditorOnlyMeshes(GameEntity entity) {
+            try {
+                EntityVisibilityFlags flags = entity.EntityVisibilityFlags;
+                if ((flags & EntityVisibilityFlags.VisibleOnlyWhenEditing) != 0) {
+                    VisibilityFlagsSetter?.Invoke(entity, new object[] { flags & ~EntityVisibilityFlags.VisibleOnlyWhenEditing });
+                    _revealedFlags++;
+                }
+            } catch { }
+            try {
+                for (int i = entity.MultiMeshComponentCount - 1; i >= 0; i--) {
+                    MetaMesh? metaMesh = entity.GetMetaMesh(i);
+                    if (metaMesh == null || !NeedsFinalPass(metaMesh)) continue;
+                    MetaMesh copy = metaMesh.CreateCopy();
+                    for (int m = 0; m < copy.MeshCount; m++) {
+                        Mesh mesh = copy.GetMeshAtIndex(m);
+                        if (mesh != null) mesh.VisibilityMask |= VisibilityMaskFlags.Final;
+                    }
+                    copy.SetVisibilityMask(copy.GetVisibilityMask() | VisibilityMaskFlags.Final);
+                    entity.RemoveMultiMesh(metaMesh);
+                    entity.AddMultiMesh(copy);
+                    _revealedMeshes++;
+                }
+            } catch { }
+            foreach (GameEntity child in entity.GetChildren()) ShowEditorOnlyMeshes(child);
+        }
+
+        private static bool NeedsFinalPass(MetaMesh metaMesh) {
+            if ((metaMesh.GetVisibilityMask() & VisibilityMaskFlags.Final) == 0) return true;
+            for (int m = 0; m < metaMesh.MeshCount; m++) {
+                Mesh mesh = metaMesh.GetMeshAtIndex(m);
+                if (mesh != null && (mesh.VisibilityMask & VisibilityMaskFlags.Final) == 0) return true;
+            }
+            return false;
         }
 
         /// <summary>Registers physics bodies on an entity and all of its children.</summary>

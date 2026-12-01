@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 
@@ -40,6 +40,12 @@ namespace CustomSceneCreator.NavMesh {
         /// is indistinguishable from a hang.
         /// </summary>
         public Action<int, int>? Progress;
+
+        /// <summary>
+        /// Build the elevated surfaces in <see cref="Ramps"/>. Off only for a cutout preview, which
+        /// still needs the ramps to know which ground-level passages a cutout must leave open.
+        /// </summary>
+        public bool BuildRamps = true;
 
         public bool HasWork => Cutouts.Count > 0 || HeightLimitedCutouts.Count > 0
             || Additions.Count > 0 || Ramps.Count > 0;
@@ -203,6 +209,15 @@ namespace CustomSceneCreator.NavMesh {
                     ReportProgress(10 + (int)Math.Round(30.0 * (i + 1) / Math.Max(1, cutouts.Count)));
                 }
 
+                if (report.CutoutsApplied > 0) {
+                    int pockets = DropTrappedPockets(working, report.Before.ConnectedFaceComponents,
+                                                     out double pocketArea, out int pocketFaces);
+                    if (pockets > 0) {
+                        report.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                            "Removed {0} pocket(s) of ground trapped between buildings ({1} face(s), {2:0.0} m2 in all).",
+                            pockets, pocketFaces, pocketArea));
+                    }
+                }
                 if (report.CutoutsApplied > 0 && !Check(report.Before, working, report)) {
                     // The fast batch path is important on a large settlement, but its old failure
                     // policy was all-or-nothing: one courtyard, wall end, or edge-of-map footprint
@@ -229,19 +244,7 @@ namespace CustomSceneCreator.NavMesh {
             // storey. Each polygon is therefore a small independent transaction.
             if (request.HeightLimitedCutouts.Count > 0) {
                 for (int i = 0; i < request.HeightLimitedCutouts.Count; i++) {
-                    NavMeshHeightLimitedCutout cutout = request.HeightLimitedCutouts[i];
-                    NavMeshData attempt = working.Clone();
-                    try {
-                        CutoutPlan plan = NavMeshCutout.Plan(attempt, cutout.Corners,
-                            cutout.MinZ, cutout.MaxZ);
-                        CutoutResult result = NavMeshCutout.Apply(attempt, plan);
-                        working = attempt;
-                        report.CutoutsApplied++;
-                        report.Add($"Cut out {cutout.Label}: {result.Describe()}");
-                    } catch (Exception ex) {
-                        report.CutoutsSkipped++;
-                        report.Add($"Skipped {cutout.Label}: {ex.Message}");
-                    }
+                    CutDrawn(ref working, request.HeightLimitedCutouts[i], report);
                     ReportProgress(42 + (int)Math.Round(8.0 * (i + 1)
                         / Math.Max(1, request.HeightLimitedCutouts.Count)));
                 }
@@ -273,7 +276,7 @@ namespace CustomSceneCreator.NavMesh {
 
             // Ramps last: they join onto the mesh, so they want to see any ground the addition pass
             // has already put down - a stair up to a new platform needs that platform to exist.
-            if (request.Ramps.Count > 0) {
+            if (request.Ramps.Count > 0 && request.BuildRamps) {
                 WarnAboutUncutElevations(request, report);
 
                 // Independent buildings must be independent transactions. NavMeshRamp correctly
@@ -747,6 +750,14 @@ namespace CustomSceneCreator.NavMesh {
                         } else {
                             skipped++;
                             lastReason = memberReason;
+                            // A skipped panel is a wall agents walk straight into, so say which one.
+                            double panelX = 0, panelY = 0;
+                            foreach (Point2 corner in member) {
+                                panelX += corner.X / member.Length;
+                                panelY += corner.Y / member.Length;
+                            }
+                            report.Add($"Skipped panel at ({panelX:0.0}, {panelY:0.0}) in cutout group "
+                                       + $"{index + 1}/{cutouts.Count}: {memberReason}");
                         }
                     }
 
@@ -802,10 +813,75 @@ namespace CustomSceneCreator.NavMesh {
             }
 
             NavMeshSummary after = NavMeshValidation.Summarize(attempt);
-            if (!IsSafeCutoutTransition(before, after, out reason)) return false;
+            if (after.ConnectedFaceComponents > before.ConnectedFaceComponents
+                && DropTrappedPockets(attempt, before.ConnectedFaceComponents, out _, out _) > 0) {
+                after = NavMeshValidation.Summarize(attempt);
+            }
+            if (!IsSafeCutoutTransition(before, after, out reason)) {
+                if (after.ConnectedFaceComponents > before.ConnectedFaceComponents)
+                    reason += DescribeCutOffPieces(attempt);
+                return false;
+            }
 
             working = attempt;
             return true;
+        }
+
+        /// <summary>
+        /// The largest piece of ground a cut may strand and still be accepted, in square metres.
+        ///
+        /// Blocks placed almost edge to edge leave a strip of ground between them; cutting the
+        /// last block round it turns that strip into an island. Refusing the cut for it left whole
+        /// wall blocks walk-through (32 of 97 stone terraces in Brachius Liar, 9 Nov 2026), and
+        /// the trapped pieces measured 1-17 m2 - narrow gaps no agent belongs in. A real yard
+        /// sealed off by a ring of walls is hundreds of square metres and is still refused.
+        /// </summary>
+        public const double TrappedPocketArea = 20.0;
+
+        /// <summary>
+        /// Removes ground a cut has stranded when every stranded piece is a small pocket, so the
+        /// mesh is back to <paramref name="allowedComponents"/> pieces. Only applies to a mesh
+        /// that was one piece before, so a scene's own separate islands are never touched.
+        /// Returns the number of pockets removed, or 0 when nothing was changed.
+        /// </summary>
+        internal static int DropTrappedPockets(NavMeshData data, int allowedComponents,
+                                               out double area, out int faces) {
+            area = 0;
+            faces = 0;
+            if (allowedComponents != 1) return 0;
+            List<NavMeshValidation.Island> islands = NavMeshValidation.Islands(data);
+            if (islands.Count <= 1) return 0;
+            for (int i = 1; i < islands.Count; i++) {
+                if (islands[i].Area > TrappedPocketArea) return 0;
+            }
+
+            var remove = new HashSet<int>();
+            for (int i = 1; i < islands.Count; i++) {
+                area += islands[i].Area;
+                foreach (int face in islands[i].Faces) remove.Add(face);
+            }
+            faces = remove.Count;
+            var kept = new List<NavFace>(data.Faces.Count - remove.Count);
+            for (int i = 0; i < data.Faces.Count; i++) {
+                if (!remove.Contains(i)) kept.Add(data.Faces[i]);
+            }
+            data.Faces = kept;
+            return islands.Count - 1;
+        }
+
+        /// <summary>" (would cut off: 3 faces, 1.2 m2 at (x, y); ...)" - the smaller pieces of a split mesh.</summary>
+        private static string DescribeCutOffPieces(NavMeshData data) {
+            List<NavMeshValidation.Island> islands = NavMeshValidation.Islands(data);
+            if (islands.Count < 2) return "";
+            var parts = new List<string>();
+            for (int i = 1; i < islands.Count && parts.Count < 3; i++) {
+                NavMeshValidation.Island island = islands[i];
+                parts.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "{0} face(s), {1:0.0} m2 at ({2:0.0}, {3:0.0})",
+                    island.Faces.Count, island.Area, island.CenterX, island.CenterY));
+            }
+            if (islands.Count - 1 > parts.Count) parts.Add($"+{islands.Count - 1 - parts.Count} more");
+            return " (would cut off: " + string.Join("; ", parts) + ")";
         }
 
         private static bool IsSafeCutoutTransition(NavMeshSummary before,
@@ -849,25 +925,7 @@ namespace CustomSceneCreator.NavMesh {
             }
 
             foreach (Point2[] footprint in cutouts) {
-                var reserved = new List<Point2[]>();
-                double baseFloor = LowestBaseHeightWithin(data, footprint);
-                foreach (NavMeshRampPath ramp in ramps) {
-                    if (!ramp.HasOutline) continue;
-                    Point2[] outline = ToPoints(ramp.Outline);
-                    if (!NavMeshGeometry.PolygonsIntersect(footprint, outline)) continue;
-
-                    // Only surfaces close to their surrounding base mesh reserve a tunnel/entry.
-                    // Upper decks retain their real elevated mesh but must not leave invisible
-                    // walkable ground beneath a solid wall.
-                    float lowest = float.MaxValue;
-                    foreach (NavVertex point in ramp.Outline) lowest = Math.Min(lowest, point.Z);
-                    // A reservation is for a ground-level passage through a cut-out solid,
-                    // not every floor of a multi-storey prefab.  Keeping the threshold close to
-                    // the source floor preserves a gate/tunnel without also retaining an
-                    // invisible column of walkable ground under its upper decks and stairs.
-                    if (lowest > baseFloor + 0.5) continue;
-                    reserved.Add(outline);
-                }
+                List<Point2[]> reserved = LowRoutesThrough(data, footprint, ramps);
 
                 if (reserved.Count == 0) {
                     result.Add(footprint);
@@ -906,10 +964,68 @@ namespace CustomSceneCreator.NavMesh {
                 }
 
                 result.AddRange(remainder);
-                report.Add($"Reserved {reserved.Count} low route(s) through one cutout; "
-                           + $"cut the remaining solid as {remainder.Count} piece(s).");
+                double footX = 0, footY = 0;
+                foreach (Point2 corner in footprint) {
+                    footX += corner.X / footprint.Length;
+                    footY += corner.Y / footprint.Length;
+                }
+                var pieces = new List<string>();
+                foreach (Point2[] piece in remainder) {
+                    double pieceX = 0, pieceY = 0;
+                    foreach (Point2 corner in piece) {
+                        pieceX += corner.X / piece.Length;
+                        pieceY += corner.Y / piece.Length;
+                    }
+                    pieces.Add($"({pieceX:0.0}, {pieceY:0.0})");
+                }
+                report.Add($"Reserved {reserved.Count} low route(s) through the cutout at ({footX:0.0}, {footY:0.0}); "
+                           + $"cut the remaining solid as {remainder.Count} piece(s) at {string.Join(", ", pieces)}.");
             }
             return result;
+        }
+
+        /// <summary>
+        /// The ground-level routes a cutout must leave open: elevated outlines that cross the
+        /// footprint and start at its floor (a gate passage, a tunnel through a building).
+        /// </summary>
+        private static List<Point2[]> LowRoutesThrough(NavMeshData data, Point2[] footprint,
+                                                       IList<NavMeshRampPath> ramps) {
+            var reserved = new List<Point2[]>();
+            double baseFloor = LowestBaseHeightWithin(data, footprint);
+            foreach (NavMeshRampPath ramp in ramps) {
+                if (!ramp.HasOutline) continue;
+                Point2[] outline = ToPoints(ramp.Outline);
+                if (!NavMeshGeometry.PolygonsIntersect(footprint, outline)) continue;
+
+                // Only surfaces close to their surrounding base mesh reserve a tunnel/entry.
+                // Upper decks retain their real elevated mesh but must not leave invisible
+                // walkable ground beneath a solid wall.
+                float lowest = float.MaxValue;
+                foreach (NavVertex point in ramp.Outline) lowest = Math.Min(lowest, point.Z);
+                // A reservation is for a ground-level passage through a cut-out solid,
+                // not every floor of a multi-storey prefab.  Keeping the threshold close to
+                // the source floor preserves a gate/tunnel without also retaining an
+                // invisible column of walkable ground under its upper decks and stairs.
+                if (lowest > baseFloor + 0.5) continue;
+                reserved.Add(outline);
+            }
+            return reserved;
+        }
+
+        /// <summary>
+        /// The passages a bake deliberately keeps walkable through this footprint, padded by the
+        /// clearance the bake leaves around them. Empty when the routes cover the whole footprint,
+        /// because the bake then cuts it whole. For previews that must not report a kept passage as
+        /// an uncut building.
+        /// </summary>
+        public static List<Point2[]> KeptPassages(NavMeshData stock, Point2[] footprint,
+                                                  IList<NavMeshRampPath> ramps, out double clearance) {
+            clearance = PassageClearance;
+            if (stock == null || footprint == null || ramps == null || ramps.Count == 0) return new List<Point2[]>();
+            List<Point2[]> reserved = LowRoutesThrough(stock, footprint, ramps);
+            if (reserved.Count == 0) return reserved;
+            return NavMeshFootprintMerge.Subtract(footprint, reserved, PassageClearance).Count == 0
+                ? new List<Point2[]>() : reserved;
         }
 
         /// <summary>
@@ -1058,6 +1174,156 @@ namespace CustomSceneCreator.NavMesh {
             }
         }
 
+        /// <summary>
+        /// One hand-drawn cutout, with the fallbacks object footprints have always had.
+        ///
+        /// <para>A drawn outline used to get exactly one attempt. Two ordinary shapes always failed it
+        /// (Buja's canyon scene, 14 Oct 2026: of three cutouts only the round one in the middle took):
+        /// an outline that follows a cliff foot runs over the edge of the navmesh, so there is no
+        /// enclosed hole to repair; and one long bendy band is a shape the hole triangulator refuses.
+        /// The export still reported success, with the scene's navmesh unchanged, so agents walked
+        /// into the rock.</para>
+        ///
+        /// <para>Now, in order: the outline whole; the outline whole as an edge cut (faces removed up
+        /// to the existing navmesh boundary, no repair ring); then the outline split into convex
+        /// pieces, each cut the same way, keeping every piece that cuts. Each step keeps the height
+        /// band, and every commit is checked for a sound mesh that is still in one piece.</para>
+        /// </summary>
+        private static void CutDrawn(ref NavMeshData working, NavMeshHeightLimitedCutout cutout,
+                                     NavMeshBakeReport report) {
+            string firstFailure;
+            NavMeshData attempt = working.Clone();
+            try {
+                CutoutPlan plan = NavMeshCutout.Plan(attempt, cutout.Corners, cutout.MinZ, cutout.MaxZ);
+                CutoutResult result = NavMeshCutout.Apply(attempt, plan);
+                working = attempt;
+                report.CutoutsApplied++;
+                report.Add($"Cut out {cutout.Label}: {result.Describe()}");
+                return;
+            } catch (Exception ex) {
+                firstFailure = ex.Message;
+            }
+
+            // A hand-clicked outline is approximate, so it may move a little. Exactly as clicked, a
+            // corner that lands just beside an existing mesh vertex leaves a repair sliver the engine
+            // refuses - 8 of 25 ordinary open-ground squares on battle_terrain_011 (8 Nov 2026).
+            foreach (double margin in DrawnNudges) {
+                Point2[]? nudged = Expand(cutout.Corners, margin);
+                if (nudged == null) continue;
+                NavMeshSummary before = NavMeshValidation.Summarize(working);
+                NavMeshData nudgedAttempt = working.Clone();
+                try {
+                    CutoutResult nudgedResult = NavMeshCutout.Apply(nudgedAttempt,
+                        NavMeshCutout.Plan(nudgedAttempt, nudged, cutout.MinZ, cutout.MaxZ));
+                    if (!IsSafeCutoutTransition(before, NavMeshValidation.Summarize(nudgedAttempt), out _)) continue;
+                    working = nudgedAttempt;
+                    report.CutoutsApplied++;
+                    report.Add($"Cut out {cutout.Label} with its outline moved {margin:+0.0#;-0.0#} m: {nudgedResult.Describe()}");
+                    return;
+                } catch (NavMeshFormatException) {
+                } catch (Exception) {
+                }
+            }
+
+            if (TryCommitDrawnPiece(ref working, cutout.Corners, cutout.MinZ, cutout.MaxZ,
+                                    allowShrink: false, out CutoutResult edge, out _)) {
+                report.CutoutsApplied++;
+                report.Add($"Cut out {cutout.Label} up to the edge of the navmesh: {edge.Describe()}");
+                return;
+            }
+
+            List<Point2[]> pieces;
+            try {
+                pieces = NavMeshGeometry.ConvexPieces(cutout.Corners);
+            } catch (Exception ex) {
+                pieces = new List<Point2[]>();
+                firstFailure += $"; it could not be split into simple pieces ({ex.Message})";
+            }
+            if (pieces.Count <= 1) {
+                report.CutoutsSkipped++;
+                report.Add($"Skipped {cutout.Label}: {firstFailure}"
+                           + (pieces.Count == 0 ? " (the outline crosses itself - redraw it without crossing)" : ""));
+                return;
+            }
+
+            CutoutResult combined = null;
+            int failed = 0;
+            string lastReason = "";
+            foreach (Point2[] piece in pieces) {
+                if (TryCommitDrawnPiece(ref working, piece, cutout.MinZ, cutout.MaxZ,
+                                        allowShrink: true, out CutoutResult cut, out string reason)) {
+                    combined = Combine(combined, cut);
+                } else {
+                    failed++;
+                    lastReason = reason;
+                }
+            }
+            if (combined == null) {
+                report.CutoutsSkipped++;
+                report.Add($"Skipped {cutout.Label}: {firstFailure}; none of its {pieces.Count} simple pieces "
+                           + $"could be cut either ({lastReason})");
+                return;
+            }
+            report.CutoutsApplied++;
+            report.Add($"Cut out {cutout.Label} as {pieces.Count - failed} of {pieces.Count} simple pieces "
+                       + $"(whole, it was refused: {firstFailure}): {combined.Describe()}"
+                       + (failed > 0 ? $"; {failed} piece(s) could not be cut ({lastReason})" : ""));
+        }
+
+        /// <summary>
+        /// Cuts one polygon in its height band as one checked transaction: whole, then (for a piece of
+        /// a split outline) slightly shrunk where it meets a neighbour already cut, then as an edge cut.
+        /// </summary>
+        private static bool TryCommitDrawnPiece(ref NavMeshData working, Point2[] corners,
+                                                double minZ, double maxZ, bool allowShrink,
+                                                out CutoutResult result, out string reason) {
+            result = null;
+            reason = "the piece did not produce a usable cut";
+            NavMeshSummary before = NavMeshValidation.Summarize(working);
+            double[] margins = allowShrink ? DrawnPieceMargins : WholeOnly;
+
+            foreach (double margin in margins) {
+                Point2[] shape = margin == 0.0 ? corners : Expand(corners, margin);
+                if (shape == null) continue;
+                NavMeshData attempt = working.Clone();
+                try {
+                    if (margin == 0.0 && !allowShrink) {
+                        // The whole outline was already tried as an enclosed hole; only the edge cut is new.
+                        result = CutToExistingBoundary(attempt, shape, minZ, maxZ);
+                    } else {
+                        try {
+                            result = NavMeshCutout.Apply(attempt, NavMeshCutout.Plan(attempt, shape, minZ, maxZ),
+                                                         validate: false);
+                        } catch (NavMeshFormatException) {
+                            attempt = working.Clone();
+                            result = CutToExistingBoundary(attempt, shape, minZ, maxZ);
+                        }
+                    }
+                } catch (NavMeshFormatException ex) {
+                    reason = ex.Message;
+                    continue;
+                } catch (Exception ex) {
+                    reason = $"internal error ({ex.GetType().Name}: {ex.Message}) at {FirstFrame(ex)}";
+                    continue;
+                }
+
+                NavMeshSummary after = NavMeshValidation.Summarize(attempt);
+                if (!IsSafeCutoutTransition(before, after, out reason)) continue;
+                working = attempt;
+                if (result != null) result.PiecesCut = Math.Max(1, result.PiecesCut);
+                return true;
+            }
+            return false;
+        }
+
+        private static readonly double[] WholeOnly = { 0.0 };
+
+        /// <summary>Small grow/shrink steps tried on a whole drawn outline before it is split.</summary>
+        private static readonly double[] DrawnNudges = { 0.15, -0.15, 0.3, -0.3, 0.45 };
+        // A piece of a split outline meets its neighbours along shared edges; once one is cut, the next
+        // one's edge lies on the hole's rim. Shrinking a little moves it off the rim.
+        private static readonly double[] DrawnPieceMargins = { 0.0, -0.1, -0.25, -0.5 };
+
         private static CutoutResult ApplyWithRetries(NavMeshData data, Point2[] footprint) =>
             Cut(data, footprint, 0);
 
@@ -1132,8 +1398,13 @@ namespace CustomSceneCreator.NavMesh {
         /// No repair faces are created because the removed patch is open to that boundary rather
         /// than a hole inside walkable ground.
         /// </summary>
-        private static CutoutResult CutToExistingBoundary(NavMeshData data, Point2[] footprint) {
-            CutoutPlan plan = NavMeshCutout.Plan(data, footprint);
+        private static CutoutResult CutToExistingBoundary(NavMeshData data, Point2[] footprint) =>
+            CutToExistingBoundary(data, footprint, double.NegativeInfinity, double.PositiveInfinity);
+
+        /// <summary>As above, only faces within a drawn cutout's height band.</summary>
+        private static CutoutResult CutToExistingBoundary(NavMeshData data, Point2[] footprint,
+                                                          double minZ, double maxZ) {
+            CutoutPlan plan = NavMeshCutout.Plan(data, footprint, minZ, maxZ);
             if (plan.FullyContained) {
                 throw new NavMeshFormatException("the cutout is enclosed and still needs a repair ring");
             }

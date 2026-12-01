@@ -249,5 +249,5 @@
 <text x="1425.0" y="966.0" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14" fill="#1b1815" text-anchor="start" font-weight="normal">Weapons sheathe and the mouse stops reaching</text>
 <text x="1425.0" y="991.0" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14" fill="#1b1815" text-anchor="start" font-weight="normal">combat while an edit mode is on.</text>
 <text x="1425.0" y="1016.0" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14" fill="#1b1815" text-anchor="start" font-weight="normal">Unsaved work is flagged in the top right.</text>
-<text x="880.0" y="1112.0" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="16" fill="#1b1815" text-anchor="middle" font-weight="600">Edit modes cycle with  \  :  Off → Build → Delete → Move → Script</text>
+<text x="880.0" y="1112.0" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="16" fill="#1b1815" text-anchor="middle" font-weight="600">Edit modes cycle with  \  :  Off → Build → Delete → Move → Script → Navmesh → Object Cutout → Draw Cutout → Add Area → Elevated</text>
 </svg>

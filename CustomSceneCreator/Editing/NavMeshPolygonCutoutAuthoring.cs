@@ -4,10 +4,12 @@ using TaleWorlds.Library;
 namespace CustomSceneCreator.Editing {
     /// <summary>Editing and red in-world preview for node-drawn, height-limited cutout polygons.</summary>
     internal static class NavMeshPolygonCutoutAuthoring {
-        private const uint SavedColor = 0xFFFF3030u;
-        private const uint SelectedColor = 0xFFFFD700u;
-        private const uint SelectedPointColor = 0xFFFF8C00u;
-        private const uint DraftColor = 0xFFB22222u;
+        // Never colour alone (the author is colour blind): a draft is the same orange as a saved
+        // outline but dashed and left open, and the selection is white and drawn larger.
+        private const uint SavedColor = 0xFFFF8C00u;
+        private const uint SelectedColor = 0xFFFFFFFFu;
+        private const uint SelectedPointColor = 0xFFFFE000u;
+        private const uint DraftColor = 0xFFFF8C00u;
 
         public static int PointCount(ProjectNavMeshCutout cutout) => cutout?.Corners?.Length / 3 ?? 0;
 
@@ -71,10 +73,10 @@ namespace CustomSceneCreator.Editing {
                     size: i == selectedPoint ? 0.54f : selected ? 0.42f : 0.34f);
                 NavMeshVisualMarkers.ShowNumber(point + new Vec3(0f, 0f, 0.55f), i + 1,
                     pointColor, size: i == selectedPoint ? 0.42f : 0.34f);
-                if (i > 0) ShowLine(Point(cutout, i - 1), point, color, selected ? 0.22f : 0.16f);
+                if (i > 0) ShowLine(Point(cutout, i - 1), point, color, selected ? 0.22f : 0.16f, cutout.IsDraft);
             }
             if (!cutout.IsDraft && count > 2)
-                ShowLine(Point(cutout, count - 1), Point(cutout, 0), color, selected ? 0.22f : 0.16f);
+                ShowLine(Point(cutout, count - 1), Point(cutout, 0), color, selected ? 0.22f : 0.16f, cutout.IsDraft);
         }
 
         private static void RefreshHeightBand(ProjectNavMeshCutout cutout) {
@@ -93,8 +95,10 @@ namespace CustomSceneCreator.Editing {
             cutout.Sampled = DateTime.UtcNow;
         }
 
-        private static void ShowLine(Vec3 from, Vec3 to, uint color, float size) =>
-            NavMeshVisualMarkers.ShowLine(from + new Vec3(0f, 0f, 0.16f),
-                to + new Vec3(0f, 0f, 0.16f), color, size: size);
+        private static void ShowLine(Vec3 from, Vec3 to, uint color, float size, bool dashed) {
+            Vec3 lift = new Vec3(0f, 0f, 0.16f);
+            if (dashed) NavMeshVisualMarkers.ShowDashedLine(from + lift, to + lift, color, size: size);
+            else NavMeshVisualMarkers.ShowLine(from + lift, to + lift, color, size: size);
+        }
     }
 }

@@ -23,11 +23,15 @@ namespace CustomSceneCreator.Editing {
         /// <summary>Findings drawn at once, bounded so the shared marker pool is not exhausted.</summary>
         private const int MaximumMarkedFindings = 24;
 
-        /// <summary>Red for things that break movement.</summary>
-        private const uint SeriousColor = 0xFFFF2020u;
+        /// <summary>Orange, drawn solid and heavy, for things that break movement.</summary>
+        private const uint SeriousColor = 0xFFFF8C00u;
 
-        /// <summary>Amber for things worth knowing about.</summary>
-        private const uint NoticeColor = 0xFFFFA500u;
+        /// <summary>
+        /// Blue, drawn dashed and light, for things worth knowing about. Red against amber was the
+        /// old scheme and is unreadable to a colour-blind author, so the two kinds also differ in
+        /// line pattern - never colour alone.
+        /// </summary>
+        private const uint NoticeColor = 0xFF3399FFu;
 
         private static readonly List<NavMeshFinding> Findings = new();
 
@@ -93,19 +97,23 @@ namespace CustomSceneCreator.Editing {
                 } catch { }
 
                 if (!center.IsValid) continue;
-                uint color = finding.IsSerious ? SeriousColor : NoticeColor;
+                bool serious = finding.IsSerious;
+                uint color = serious ? SeriousColor : NoticeColor;
+                float size = serious ? 0.22f : 0.14f;
 
                 for (int i = 0; i < RingSides; i++) {
                     Vec3 from = RingPoint(center, i);
                     Vec3 to = RingPoint(center, (i + 1) % RingSides);
-                    NavMeshVisualMarkers.ShowLine(from, to, color, spacing: 0.5f, size: 0.16f);
+                    if (serious) NavMeshVisualMarkers.ShowLine(from, to, color, size: size);
+                    else NavMeshVisualMarkers.ShowDashedLine(from, to, color, size: size);
                 }
 
                 Vec3 bottom = center;
                 bottom.z += 0.2f;
                 Vec3 top = center;
                 top.z += MastHeight;
-                NavMeshVisualMarkers.ShowLine(bottom, top, color, spacing: 0.6f, size: 0.18f);
+                if (serious) NavMeshVisualMarkers.ShowLine(bottom, top, color, size: size);
+                else NavMeshVisualMarkers.ShowDashedLine(bottom, top, color, size: size);
             }
         }
 

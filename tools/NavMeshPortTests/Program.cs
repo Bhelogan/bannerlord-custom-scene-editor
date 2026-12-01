@@ -63,11 +63,50 @@ namespace NavMeshPortTests {
                 }
                 return 0;
             }
+            if (args.Length > 1 && args[0] == "--drawn-self-test") {
+                return RunDrawnSelfTest(args[1]);
+            }
             if (args.Length > 0 && args[0] == "--ramp-self-test") {
                 return RunRampSelfTest();
             }
             if (args.Length > 2 && args[0] == "--bake") {
                 return RunBake(args);
+            }
+            if (args.Length > 2 && args[0] == "--dump-faces") {
+                // One face per line: "group;x,y,z;x,y,z;..." - for plotting a mesh outside the game.
+                NavMeshData dumped = NavMeshData.Parse(File.ReadAllBytes(args[1]));
+                using var writer = new StreamWriter(args[2]);
+                foreach (NavFace face in dumped.Faces) {
+                    var line = new System.Text.StringBuilder(face.Group.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    foreach (uint index in face.Vertices) {
+                        NavVertex v = dumped.Vertices[(int)index];
+                        line.Append(';').Append(v.X.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+                            .Append(v.Y.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+                            .Append(v.Z.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+                    }
+                    writer.WriteLine(line.ToString());
+                }
+                Console.WriteLine($"{dumped.Faces.Count} faces written to {args[2]}");
+                return 0;
+            }
+            if (args.Length > 2 && args[0] == "--match") {
+                // Which stock mesh did a baked mesh come from? Prints the share of the baked mesh's
+                // vertices (to 1 cm) that each candidate also has; the source scores near 100%.
+                var baked = new HashSet<(int, int, int)>();
+                foreach (NavVertex v in NavMeshData.Parse(File.ReadAllBytes(args[1])).Vertices)
+                    baked.Add(((int)Math.Round(v.X * 100), (int)Math.Round(v.Y * 100), (int)Math.Round(v.Z * 100)));
+                foreach (string candidate in new List<string>(args).GetRange(2, args.Length - 2)) {
+                    try {
+                        NavMeshData data = NavMeshData.Parse(File.ReadAllBytes(candidate));
+                        int hits = 0;
+                        foreach (NavVertex v in data.Vertices)
+                            if (baked.Contains(((int)Math.Round(v.X * 100), (int)Math.Round(v.Y * 100), (int)Math.Round(v.Z * 100)))) hits++;
+                        Console.WriteLine($"{100.0 * hits / Math.Max(1, baked.Count):0.0}%\t{data.Vertices.Count}\t{candidate}");
+                    } catch (Exception ex) {
+                        Console.WriteLine($"ERR\t{ex.GetType().Name}\t{candidate}");
+                    }
+                }
+                return 0;
             }
             if (args.Length > 1 && args[0] == "--audit") {
                 // Structural read-out for one file, so a baked mesh can be compared against the stock
@@ -479,11 +518,83 @@ namespace NavMeshPortTests {
         /// that matter only appear at that size - so this reads the file the editor actually wrote,
         /// with no translation step in between to be wrong.
         /// </summary>
+        /// <summary>
+        /// Hand-drawn cutouts of the two shapes that used to fail outright (Buja's canyon, 14 Oct 2026): a long
+        /// bendy band inside the mesh, and a bendy band hugging the mesh's outer edge the way an outline traced
+        /// along a cliff foot does. Prints what the old single attempt said, then what the bake does now.
+        ///   --drawn-self-test NAVMESH
+        /// </summary>
+        private static int RunDrawnSelfTest(string navmeshPath) {
+            NavMeshData data = NavMeshData.Parse(File.ReadAllBytes(navmeshPath));
+            double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+            foreach (NavFace face in data.Faces)
+                foreach (uint index in face.Vertices) {
+                    NavVertex v = data.Vertices[(int)index];
+                    minX = Math.Min(minX, v.X); maxX = Math.Max(maxX, v.X);
+                    minY = Math.Min(minY, v.Y); maxY = Math.Max(maxY, v.Y);
+                }
+            double cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+            Console.WriteLine($"mesh {minX:0}..{maxX:0} x {minY:0}..{maxY:0}, {data.Faces.Count:N0} faces");
+
+            // A U-shaped band 2.5 m wide with 30 m arms, in the middle of the mesh.
+            Point2[] band = {
+                new Point2(cx - 15, cy + 15), new Point2(cx - 15, cy - 15), new Point2(cx + 15, cy - 15),
+                new Point2(cx + 15, cy + 15), new Point2(cx + 12.5, cy + 15), new Point2(cx + 12.5, cy - 12.5),
+                new Point2(cx - 12.5, cy - 12.5), new Point2(cx - 12.5, cy + 15),
+            };
+            // A bendy band hugging a real outer edge of the mesh: its outer side runs past the end of the mesh,
+            // as an outline traced along a cliff foot does. Anchored on the boundary edge furthest east.
+            var edgeUse = new Dictionary<(uint, uint), int>();
+            foreach (NavFace face in data.Faces)
+                for (int k = 0; k < face.Degree; k++) {
+                    uint a = face.Vertices[k], b = face.Vertices[(k + 1) % face.Degree];
+                    var key = a < b ? (a, b) : (b, a);
+                    edgeUse[key] = edgeUse.TryGetValue(key, out int n) ? n + 1 : 1;
+                }
+            NavVertex best = default; double bestX = double.MinValue;
+            foreach (KeyValuePair<(uint, uint), int> pair in edgeUse) {
+                if (pair.Value != 1) continue;
+                NavVertex a = data.Vertices[(int)pair.Key.Item1], b = data.Vertices[(int)pair.Key.Item2];
+                double mx = (a.X + b.X) / 2;
+                if (Math.Abs((a.Y + b.Y) / 2 - cy) < (maxY - minY) / 4 && mx > bestX) { bestX = mx; best = a; }
+            }
+            double ox = best.X - cx, oy = best.Y - cy, ol = Math.Sqrt(ox * ox + oy * oy);
+            ox /= ol; oy /= ol;                    // outward
+            double tx = -oy, ty = ox;              // along the edge
+            Point2 At(double along, double outward) =>
+                new Point2(best.X + tx * along + ox * outward, best.Y + ty * along + oy * outward);
+            Point2[] edge = {
+                At(-25, 4), At(25, 4), At(25, -5), At(10, -2.5), At(0, -7), At(-10, -2.5), At(-25, -5),
+            };
+            Console.WriteLine($"edge anchor ({best.X:0.#}, {best.Y:0.#})");
+
+            foreach ((string label, Point2[] outline) in new[] { ("inner U band", band), ("cliff-edge band", edge) }) {
+                NavMeshData old = data.Clone();
+                string oldResult;
+                try {
+                    NavMeshCutout.Apply(old, NavMeshCutout.Plan(old, outline, double.NegativeInfinity, double.PositiveInfinity));
+                    oldResult = "cut";
+                } catch (Exception ex) { oldResult = "REFUSED - " + ex.Message; }
+                Console.WriteLine($"{label}: old single attempt: {oldResult}");
+
+                var request = new NavMeshBakeRequest { KeepBackup = false };
+                request.HeightLimitedCutouts.Add(new NavMeshHeightLimitedCutout {
+                    Label = label, Corners = outline,
+                    MinZ = double.NegativeInfinity, MaxZ = double.PositiveInfinity,
+                });
+                NavMeshBakeReport report = NavMeshBaker.Bake(data.Clone(), request);
+                foreach (string line in report.Log) Console.WriteLine("    " + line);
+                Console.WriteLine($"    => {report.Headline}");
+            }
+            return 0;
+        }
+
         private static int RunProject(string[] args) {
             using JsonDocument document = JsonDocument.Parse(File.ReadAllText(args[2]).TrimStart('﻿'));
             JsonElement root = document.RootElement;
 
             var request = new NavMeshBakeRequest { KeepBackup = false };
+            var items = new List<NavMeshCutItem>();
 
             if (root.TryGetProperty("NavMeshCutouts", out JsonElement cutouts)) {
                 foreach (JsonElement cutout in cutouts.EnumerateArray()) {
@@ -497,19 +608,18 @@ namespace NavMeshPortTests {
                     }
                     bool freeform = cutout.TryGetProperty("IsFreeform", out JsonElement freeformValue)
                                     && freeformValue.GetBoolean();
-                    if (freeform) {
-                        request.HeightLimitedCutouts.Add(new NavMeshHeightLimitedCutout {
-                            Label = cutout.TryGetProperty("Label", out JsonElement label)
-                                ? label.GetString() ?? "Drawn cutout" : "Drawn cutout",
-                            Corners = footprint,
-                            MinZ = cutout.TryGetProperty("MinZ", out JsonElement minValue)
-                                ? minValue.GetDouble() : double.NegativeInfinity,
-                            MaxZ = cutout.TryGetProperty("MaxZ", out JsonElement maxValue)
-                                ? maxValue.GetDouble() : double.PositiveInfinity,
-                        });
-                    } else {
-                        request.Cutouts.Add(footprint);
-                    }
+                    items.Add(new NavMeshCutItem {
+                        Corners = footprint,
+                        Label = cutout.TryGetProperty("Label", out JsonElement label)
+                            ? label.GetString() ?? "" : "",
+                        Owner = cutout.TryGetProperty("Owner", out JsonElement owner) ? owner.GetInt32() : -1 - items.Count,
+                        IsBuffer = cutout.TryGetProperty("IsBuffer", out JsonElement isBuffer) && isBuffer.GetBoolean(),
+                        IsDrawn = freeform,
+                        MinZ = cutout.TryGetProperty("MinZ", out JsonElement minValue)
+                            ? minValue.GetDouble() : double.NegativeInfinity,
+                        MaxZ = cutout.TryGetProperty("MaxZ", out JsonElement maxValue)
+                            ? maxValue.GetDouble() : double.PositiveInfinity,
+                    });
                 }
             }
 
@@ -535,9 +645,25 @@ namespace NavMeshPortTests {
             }
 
             NavMeshData data = NavMeshData.Parse(File.ReadAllBytes(args[1]));
+
+            // Optional wall buffers, decided exactly as Homesteads decides them.
+            var bufferClock = System.Diagnostics.Stopwatch.StartNew();
+            if (items.Exists(i => i.IsBuffer)) {
+                NavMeshBufferResolver.Resolve(data, items, request.Ramps);
+                foreach (NavMeshCutItem item in items) {
+                    if (!item.IsBuffer) continue;
+                    Console.WriteLine($"  BUFFER {(item.Dropped.Length == 0 ? "kept" : "DROPPED")}: {item.Label} "
+                                      + $"at ({item.Corners[0].X:0.0}, {item.Corners[0].Y:0.0})"
+                                      + (item.Dropped.Length > 0 ? " - " + item.Dropped : ""));
+                }
+                Console.WriteLine($"  buffer resolution {bufferClock.ElapsedMilliseconds:N0} ms");
+            }
+            NavMeshBufferResolver.Fill(request, items);
+
             Console.WriteLine($"{Path.GetFileName(args[2])}: {request.Cutouts.Count + request.HeightLimitedCutouts.Count} cutout(s), "
                               + $"{request.Ramps.Count} elevated area(s) on {data.Faces.Count:N0} faces");
 
+            NavMeshData stockCopy = data.Clone();
             var clock = System.Diagnostics.Stopwatch.StartNew();
             NavMeshBakeReport report = NavMeshBaker.Bake(data, request);
             clock.Stop();
@@ -546,6 +672,32 @@ namespace NavMeshPortTests {
             Console.WriteLine();
             Console.WriteLine($"  {report.Headline}");
             Console.WriteLine($"  TOTAL {clock.ElapsedMilliseconds:N0} ms");
+
+            // Per-footprint verdict against the baked result: what Check Building Cutouts now shows.
+            var verdictClock = System.Diagnostics.Stopwatch.StartNew();
+            var stockIndex = new NavMeshCutCoverage.Index(stockCopy);
+            var bakedIndex = new NavMeshCutCoverage.Index(data);
+            int cut = 0, walkable = 0, none = 0;
+            foreach (NavMeshCutItem item in items) {
+                if (item.IsBuffer && item.Dropped.Length > 0) continue;
+                double clearance = 0;
+                List<Point2[]> kept = item.IsDrawn ? null
+                    : NavMeshBaker.KeptPassages(stockCopy, item.Corners, request.Ramps, out clearance);
+                NavMeshCutVerdict verdict = NavMeshCutCoverage.Judge(stockIndex, bakedIndex, item.Corners,
+                    kept, clearance,
+                    item.IsDrawn ? item.MinZ : double.NaN, item.IsDrawn ? item.MaxZ : double.NaN,
+                    out int still, out int counted);
+                if (verdict == NavMeshCutVerdict.Cut) { cut++; continue; }
+                if (verdict == NavMeshCutVerdict.NoNavMesh) none++; else walkable++;
+                Point2 c0 = item.Corners[0];
+                Console.WriteLine($"  VERDICT {verdict}: {item.Label}{(item.IsBuffer ? " [buffer]" : "")} at ({c0.X:0.0}, {c0.Y:0.0}) "
+                                  + $"- {still}/{counted} sample(s) walkable");
+            }
+            verdictClock.Stop();
+            Console.WriteLine($"  VERDICTS: {cut} cut, {walkable} still walkable, {none} on no navmesh "
+                              + $"({verdictClock.ElapsedMilliseconds:N0} ms)");
+            // Optional 4th argument: keep the baked mesh, e.g. to plot it with --dump-faces.
+            if (args.Length > 3) File.WriteAllBytes(args[3], data.Serialize(data.OutputSignature));
             return 0;
         }
 

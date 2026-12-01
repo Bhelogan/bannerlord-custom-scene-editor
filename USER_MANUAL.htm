@@ -316,6 +316,11 @@
   <tr><td><code>csc.projects</code></td><td>List your saved projects</td></tr>
   <tr><td><code>csc.project &lt;name&gt;</code></td><td>Reopen a saved project</td></tr>
   <tr><td><code>csc.list</code></td><td>List scenes you can open</td></tr>
+  <tr><td><code>csc.projects_browse</code></td><td>Open the Saved Projects browser</td></tr>
+  <tr><td><code>csc.navmesh_audit &lt;project&gt;</code></td><td>Check a project's whole baked navmesh and mark findings in the scene (see <a href="#navmesh-checking">Checking the whole map</a>)</td></tr>
+  <tr><td><code>csc.navmesh_audit_clear</code></td><td>Hide the audit markers</td></tr>
+  <tr><td><code>csc.navtest &lt;project&gt; [enemies]</code></td><td>Open a test battle on the project's baked test slot (the console form of Raid-Scale Battle, with a chosen enemy count; default 8)</td></tr>
+  <tr><td><code>csc.navtest_at &lt;scene&gt; &lt;px&gt; &lt;py&gt; &lt;ex&gt; &lt;ey&gt; [enemies] [levels]</code></td><td>Open a test battle on any scene's <em>own</em> navmesh with explicit player and enemy positions &mdash; for checking a base map before you build on it</td></tr>
 </table>
 </div>
 
@@ -352,7 +357,7 @@
   Neither test option opens the editor or changes your campaign party; leaving returns to Saved Projects.
 </p>
 <p>
-  Saved Projects also has <strong>Bake Navmesh</strong>. It runs the project bake immediately, writes
+  Saved Projects also has <strong>Rebake Navmesh</strong>. It runs the project bake immediately, writes
   the result into the project&rsquo;s Documents export folder, and reports progress/result in the browser
   and trace log. Use it before testing when you want an explicit bake step or need its refusal message.
 </p>
@@ -461,7 +466,7 @@
 <!-- ============================================================== -->
 <h2 id="sec6"><span class="section-num">6</span>Edit modes</h2>
 
-<p>The row across the top of the <strong>Assets</strong> build selector selects Build, Delete, Move, Scripts, and the navmesh tools directly, then returns you to the editor. <kbd>\</kbd> still cycles through all nine modes (including Off) if you prefer the keyboard. The selected mode decides what a left-click does.</p>
+<p>The row across the top of the <strong>Assets</strong> build selector selects Build, Delete, Move, Scripts, and the navmesh tools directly, then returns you to the editor. <kbd>\</kbd> still cycles through all ten modes (including Off) if you prefer the keyboard. The selected mode decides what a left-click does.</p>
 
 <div class="table-wrap">
 <table>
@@ -473,7 +478,7 @@
   <tr><td>Script</td><td>Opens the scripts attached to what you click</td></tr>
   <tr><td>Navmesh</td><td>Sets route point A, then B; a third click starts over</td></tr>
   <tr><td>Object Cutout</td><td>Records/removes a building's padded footprint as a hole</td></tr>
-  <tr><td>Draw Cutout</td><td>Traces a red, elevation-aware polygon that becomes a hole when closed and saved</td></tr>
+  <tr><td>Draw Cutout</td><td>Traces an orange, elevation-aware polygon that becomes a hole when closed and saved</td></tr>
   <tr><td>Add Navmesh Area</td><td>Marks/removes ground that should become walkable when you save</td></tr>
   <tr><td>Elevated Navmesh</td><td>Authors a raised walkable strip for stairs, ramps, bridges, and wall walks</td></tr>
 </table>
@@ -488,8 +493,9 @@
 <div class="tip">
   <strong>Draw Cutout handles shapes and elevations the object tool cannot guess.</strong> Click at
   least three physical corners around the unwanted walkable area, then press <kbd>F</kbd> to close it.
-  The nodes, edges, and next-point cross are red. Click a saved node and then its new position to move
-  it, or press <kbd>Delete</kbd> to remove it. The clicked height is retained, so cutting a roof,
+  The nodes, edges, and next-point cross are orange; an outline that is still open is drawn dashed,
+  and the selected outline turns white with larger, numbered corners. Click a saved node and then its
+  new position to move it, or press <kbd>Delete</kbd> to remove it. The clicked height is retained, so cutting a roof,
   balcony, bridge, or upper floor does not also remove ground navmesh below. Drafts are saved but do
   not bake until closed.
 </div>
@@ -522,8 +528,10 @@
   the homestead bake moves and rotates the walkable route with the placed asset&mdash;the player does
   not draw navmesh. Copy the finished XML into the Homesteads <code>Prefabs</code> folder under a
   unique <code>hsr_</code> name, then add that same prefab name to the Homesteads placeables list.
-  Keep the outline on the actual walking surface; add a cutout only where ground below the asset must
-  be blocked, not beneath an ordinary raised bridge deck.
+  Keep the outline on the actual walking surface. A stair or wall walk reaches the ground through the
+  hole its own structure makes, so give a solid wall, gatehouse, or tower a cutout (Object Cutout or
+  Draw Cutout) as well as its elevated outline; without one the bake reports <em>has no cutout beneath
+  it</em> and the route usually fails to connect. An ordinary bridge over open ground does not need one.
 </div>
 
 <h3 id="navmesh-baking">Navmesh baking</h3>
@@ -537,7 +545,7 @@
 </p>
 
 <p><strong>You do not need external tools to bake.</strong> It happens with your save, or you can use
-<strong>Bake Navmesh</strong> from Saved Projects to create or refresh a test bake on demand:</p>
+<strong>Rebake Navmesh</strong> from Saved Projects to create or refresh a test bake on demand:</p>
 
 <ul>
   <li><strong>When you save a project</strong>, the baked navmesh is written beside it, in
@@ -558,6 +566,30 @@
   cleanly &mdash; a shape that would split the walkable ground in two, or one that reaches off the edge
   of the mesh &mdash; is skipped and named in the message, while everything else still bakes.
 </div>
+
+<p>What the baker does on its own, so you do not have to work around it:</p>
+<ul>
+  <li><strong>Buildings close together are cut as one.</strong> Footprints less than 1.5 m apart
+    cannot have walkable ground between them anyway, and cutting one beside another's fresh hole is
+    where cuts used to fail. They are merged into a single outline first; the result lists them as
+    <em>Combined footprints</em>. A merge that would swallow a lot of open ground is refused and the
+    footprints are kept separate.</li>
+  <li><strong>Gates and tunnels keep their passage.</strong> When a ground-level elevated outline runs
+    through a solid footprint, the baker removes the passage (plus 1.2 m clearance) from the
+    footprint and cuts only the solid that remains. If the outline covers the <em>whole</em>
+    footprint, it is the top of the object rather than a way through it, and the footprint is cut whole.</li>
+  <li><strong>Hard cuts are retried in pieces.</strong> A footprint the engine refuses is halved and
+    the pieces cut one by one; the message reports <em>Recovered cutout group &hellip; as N independent
+    panel(s)</em> when that works.</li>
+  <li><strong>Stairs before decks.</strong> Elevated outlines containing a slope are built first, and
+    same-height decks that touch are merged, so a wall walk always has its stair to land on.</li>
+  <li><strong>Missing cutouts are flagged.</strong> An elevated outline with no cutout beneath it is
+    named in the result, because its lower end usually cannot connect (see the prefab tip above).</li>
+</ul>
+<p>
+  Read the whole result, not just the headline: <code>CustomSceneCreator.trace.log</code> holds the
+  same list. A handful of skipped items on a dense layout is normal; check each named one in Walk Around.
+</p>
 
 <h3 id="navmesh-checking">Checking the whole map</h3>
 
@@ -582,14 +614,16 @@
 
 <p>
   Every finding is also <strong>marked in the scene</strong>: a ring on the ground with a tall mast
-  above it, red where movement will break and amber where something is merely worth a look. The marks
+  above it. Solid, heavy orange marks something that breaks movement; dashed, thinner blue marks
+  something merely worth a look. The marks
   stay visible in every edit mode so you can walk to one without also holding the right mode, and
   <code>csc.navmesh_audit_clear</code> hides them again.
 </p>
 
 <p>
-  Run this before you ship a scene. <code>csc.navtest</code> is still the way to watch agents actually
-  move once the audit is clean.
+  Run this before you ship a scene, then watch agents actually move with <strong>Walk Around</strong>
+  or <strong>Raid-Scale Battle</strong> from Saved Projects (<code>csc.navtest &lt;project&gt;</code>
+  opens the same battle from the console).
 </p>
 
 <div class="tip">
@@ -2880,7 +2914,7 @@
      fill="#1b1815"
      text-anchor="middle"
      font-weight="600"
-     id="text126">Edit modes: Off → Build → Delete → Move → Script → Navmesh → Cutout → Add Area</text>
+     id="text126">Edit modes cycle with  \  :  Off → Build → Delete → Move → Script → Navmesh → Object Cutout → Draw Cutout → Add Area → Elevated</text>
 </svg>
 </div>
 <p style="text-align:center;color:var(--text-muted);font-size:0.85rem;margin-top:-14px">
@@ -3493,7 +3527,8 @@ python bake_scene.py my_graveyard.xml --list   # just show what is in the file</
 <table>
   <tr><th>Limit</th><th>What it means</th></tr>
   <tr><td>No terrain editing</td><td>You cannot raise a hill or dig a ditch. Terrain lives in a binary file the game does not expose. Pick a scene whose ground already suits you, or shape space with objects.</td></tr>
-  <tr><td>Navmesh baking is file-side</td><td>Saving bakes the navmesh into a file, but the mission you are standing in keeps the one it loaded with. To see a bake take effect, load the exported scene.</td></tr>
+  <tr><td>Navmesh baking is file-side</td><td>Saving bakes the navmesh into a file, but the mission you are standing in keeps the one it loaded with. To see a bake take effect, use Walk Around or Raid-Scale Battle from Saved Projects (they load the bake through the test slot), or load an exported scene.</td></tr>
+  <tr><td>Some scenes cannot be baked</td><td>The baker reads the NMG8/NMG9 navmesh formats used by campaign and battle maps. A few multiplayer, test, and interior scenes still carry the older NMG7 layout; a bake on one is refused and the message names the format. Use such a scene for layout only.</td></tr>
   <tr><td>No undo</td><td>Delete mode and the contents list are the ways back. Save often.</td></tr>
   <tr><td>Scaling is root-local</td><td>The contents list can resize a placed prefab on X, Y, and Z. Complex scripted prefabs may contain collision or interaction points that were designed for their original size, so verify them in Walk Around and Raid-Scale Battle.</td></tr>
   <tr><td>A moment on leaving</td><td>The browser reappears a frame or two after the mission closes, since it has to attach to the screen underneath once that screen exists.</td></tr>

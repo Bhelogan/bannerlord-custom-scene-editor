@@ -634,7 +634,15 @@ namespace CustomSceneCreator.NavMesh {
             int added = 0;
             foreach (int[] face in faces) {
                 if (!NavMeshGeometry.IsAcceptableFace(face, points)) {
-                    throw new NavMeshFormatException("the elevated perimeter produced a degenerate face; spread its corners apart");
+                    var corners = new List<string>();
+                    foreach (int v in face)
+                        corners.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                            "({0:0.00}, {1:0.00})", points[v].X, points[v].Y));
+                    throw new NavMeshFormatException(
+                        "the elevated perimeter produced a degenerate face; spread its corners apart (face "
+                        + string.Join(" ", corners) + ", area "
+                        + Math.Abs(NavMeshGeometry.SignedArea(face, points)).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                        + " m2)");
                 }
                 var faceVertices = new uint[face.Length];
                 var faceEdges = new uint[face.Length];

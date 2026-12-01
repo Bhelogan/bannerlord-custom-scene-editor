@@ -118,6 +118,25 @@ namespace CustomSceneCreator.Editing {
             } catch { }
         }
 
+        /// <summary>
+        /// A dashed line. The pattern is the cue that does not depend on colour, so a second kind
+        /// of line (a draft, a minor finding) stays distinguishable to a colour-blind user. Capped at
+        /// 32 dashes per line so a long edge cannot drain the segment pool.
+        /// </summary>
+        public static void ShowDashedLine(Vec3 from, Vec3 to, uint color, float dash = 0.45f,
+                                          float gap = 0.35f, float size = 0.22f) {
+            Vec3 delta = to - from;
+            float length = delta.Length;
+            if (!from.IsValid || !to.IsValid || length < 0.001f) return;
+            float period = Math.Max(dash + gap, length / 32f);
+            float dashLength = period * dash / (dash + gap);
+            Vec3 along = delta / length;
+            for (float start = 0f; start < length; start += period) {
+                float end = Math.Min(start + dashLength, length);
+                ShowLine(from + along * start, from + along * end, color, size: size);
+            }
+        }
+
         private static GameEntity? Acquire(List<GameEntity> pool, ref int used,
                                            int maximum, string prefab) {
             if (used < pool.Count) return pool[used++];

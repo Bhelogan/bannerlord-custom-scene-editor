@@ -299,6 +299,94 @@ namespace CustomSceneCreator.NavMesh {
         }
 
         /// <summary>
+        /// Splits a simple polygon into convex pieces; a convex one comes back as its only piece.
+        ///
+        /// Ear-clipped into triangles, then neighbouring pieces are rejoined across their shared edge
+        /// whenever the result stays convex (Hertel-Mehlhorn), so a long bendy band becomes a handful
+        /// of strips rather than dozens of slivers. Returns an empty list for a self-crossing ring:
+        /// there is no honest way to split that, and the caller should report the real problem.
+        /// Every piece is counter-clockwise.
+        /// </summary>
+        public static List<Point2[]> ConvexPieces(IList<Point2> ring) {
+            var result = new List<Point2[]>();
+            if (ring == null || ring.Count < 3) return result;
+            if (IsConvexRing(ring)) {
+                var whole = new List<Point2>(ring);
+                if (RingArea(whole) < 0) whole.Reverse();
+                result.Add(whole.ToArray());
+                return result;
+            }
+
+            var points = new Dictionary<int, Point2>(ring.Count);
+            var loop = new List<int>(ring.Count);
+            for (int i = 0; i < ring.Count; i++) {
+                points[i] = ring[i];
+                loop.Add(i);
+            }
+            if (!IsSimplePolygon(loop, points)) return result;
+
+            List<int[]> triangles = TriangulateSimplePolygon(loop, points, out _);
+            var pieces = new List<List<int>>(triangles.Count);
+            foreach (int[] triangle in triangles) {
+                var piece = new List<int>(triangle);
+                if (SignedArea(piece, points) < 0) piece.Reverse();
+                pieces.Add(piece);
+            }
+
+            bool merged = true;
+            while (merged) {
+                merged = false;
+                for (int a = 0; a < pieces.Count && !merged; a++) {
+                    for (int b = a + 1; b < pieces.Count && !merged; b++) {
+                        List<int> first = pieces[a], second = pieces[b];
+                        for (int i = 0; i < first.Count && !merged; i++) {
+                            int u = first[i], v = first[(i + 1) % first.Count];
+                            for (int j = 0; j < second.Count; j++) {
+                                // Counter-clockwise neighbours walk a shared edge in opposite directions.
+                                if (second[j] != v || second[(j + 1) % second.Count] != u) continue;
+                                var joined = new List<int>(first.GetRange(0, i + 1));
+                                for (int k = 0; k < second.Count - 2; k++)
+                                    joined.Add(second[(j + 2 + k) % second.Count]);
+                                joined.AddRange(first.GetRange(i + 1, first.Count - i - 1));
+                                if (IsConvexRing(joined.ConvertAll(index => points[index]))) {
+                                    pieces[a] = joined;
+                                    pieces.RemoveAt(b);
+                                    merged = true;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            foreach (List<int> piece in pieces) result.Add(piece.ConvertAll(index => points[index]).ToArray());
+            return result;
+        }
+
+        private static bool IsConvexRing(IList<Point2> ring) {
+            int count = ring.Count;
+            if (count < 4) return true;
+            bool anyPositive = false, anyNegative = false;
+            for (int i = 0; i < count; i++) {
+                Point2 a = ring[i], b = ring[(i + 1) % count], c = ring[(i + 2) % count];
+                double cross = (b.X - a.X) * (c.Y - b.Y) - (b.Y - a.Y) * (c.X - b.X);
+                if (cross > 1e-9) anyPositive = true;
+                else if (cross < -1e-9) anyNegative = true;
+                if (anyPositive && anyNegative) return false;
+            }
+            return true;
+        }
+
+        private static double RingArea(IList<Point2> ring) {
+            double sum = 0;
+            for (int i = 0; i < ring.Count; i++) {
+                Point2 p = ring[i], q = ring[(i + 1) % ring.Count];
+                sum += p.X * q.Y - q.X * p.Y;
+            }
+            return sum * 0.5;
+        }
+
+        /// <summary>
         /// True when a ring never crosses itself.
         ///
         /// Ear clipping assumes a simple polygon and has no way to notice it was handed one that is

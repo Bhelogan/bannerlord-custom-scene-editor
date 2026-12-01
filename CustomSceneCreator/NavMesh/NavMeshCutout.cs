@@ -439,6 +439,34 @@ namespace CustomSceneCreator.NavMesh {
                 polygons.Add(polygon);
             }
 
+            if (corners.Length != 4) {
+                // The grid below is a bilinear walk across a quad and read corners[3] off the end of
+                // a triangle (a convex piece of a split footprint). Sample a fan from the centroid
+                // instead, keeping only points that really lie inside the outline.
+                double cx = 0, cy = 0;
+                foreach (Point2 corner in corners) { cx += corner.X; cy += corner.Y; }
+                var centre = new Point2(cx / corners.Length, cy / corners.Length);
+                for (int i = 0; i < corners.Length; i++) {
+                    Point2 a = corners[i], b = corners[(i + 1) % corners.Length];
+                    foreach (double s in new[] { 0.25, 0.5, 0.75 }) {
+                        foreach (double t in new[] { 0.2, 0.5, 0.8 }) {
+                            var edgePoint = new Point2(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t);
+                            var sample = new Point2(centre.X + (edgePoint.X - centre.X) * s,
+                                                    centre.Y + (edgePoint.Y - centre.Y) * s);
+                            if (!NavMeshGeometry.PointInPolygon(sample, corners)) continue;
+                            foreach (Point2[] polygon in polygons) {
+                                if (NavMeshGeometry.PointInPolygon(sample, polygon)) {
+                                    throw new NavMeshFormatException(
+                                        $"a repair face still covers the cutout interior at "
+                                        + $"({sample.X:F3}, {sample.Y:F3})");
+                                }
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+
             for (int row = 1; row < 5; row++) {
                 double v = row / 5.0;
                 var left = new Point2(

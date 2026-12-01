@@ -1,6 +1,6 @@
 # Using Custom Scene Creator output in your own mod
 
-This guide is for **Custom Scene Creator 1.0.5** and Bannerlord **1.4.7**. It explains which export
+This guide is for **Custom Scene Creator 1.0.8** and Bannerlord **1.4.7**. It explains which export
 to choose, which files belong in a release, and what navmesh or texture data does—and does not—do
 by itself.
 
@@ -27,7 +27,10 @@ authoring after placement, or use a prefab/complete-scene export when navigation
 ## Reusable prefab workflow
 
 1. Build the visible object in CSC.
-2. Use **Navmesh Cutout** on solid parts that should remove walkable ground.
+2. Use **Object Cutout** (or **Draw Cutout** for an exact or elevated shape) on solid parts that
+   should remove walkable ground. A wall, gatehouse, or tower that carries a stair or wall walk needs
+   a cutout too: the elevated route joins the ground through that hole, and the bake warns
+   *has no cutout beneath it* when it is missing.
 3. Use **Elevated Navmesh** around stairs, ramps, bridge decks, platforms, tunnels, and wall walks.
    Click at least four perimeter points in order and press `F` to close each area.
 4. Save the project, then choose **Export as Prefab**.
@@ -174,6 +177,7 @@ and combat-routing failures. A scene intended for combat should pass both.
 ## Release checks
 
 - The project bake reports no unexplained skips.
+- `csc.navmesh_audit <project>` shows no serious (solid orange) findings.
 - **Walk Around** followers enter every required tunnel and climb every required stair/ramp.
 - **Raid-Scale Battle** agents can route around solid construction when the scene supports combat.
 - The shipped `SceneObj` contains `scene.xscene`, `terrain.bin` (when the base has one), and

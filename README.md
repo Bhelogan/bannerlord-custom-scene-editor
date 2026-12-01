@@ -192,8 +192,9 @@ follow a moved object, and disappear with a deleted object.
 
 Cycle once more to **DRAW CUTOUT AREA** when an object's guessed footprint is not accurate, or when
 the hole belongs on an elevated surface. Click at least three physical perimeter corners in order,
-then press `F` to close the polygon. The outline and placement cross are red. Click a saved red node
-to select it, click its new position to move it, or press `Delete` to remove it. Each drawn cutout
+then press `F` to close the polygon. The outline and placement cross are orange; an open outline is
+dashed, and the selected one is white with larger corners. Click a saved node to select it, click its
+new position to move it, or press `Delete` to remove it. Each drawn cutout
 stores the clicked elevation range, so a hole on a roof, bridge, or upper floor does not erase
 overlapping ground-floor navmesh. Draft outlines are saved but excluded from baking until closed.
 
@@ -232,8 +233,22 @@ The game's own scene files are never written to, and a bake keeps the original a
 it replaces something. Each footprint is applied independently: one that cannot be done cleanly is
 skipped and named, and everything else still bakes.
 
-The mission you are standing in keeps the navmesh it loaded with, so a bake is visible when you load
-the exported scene, not immediately.
+Before cutting, the baker:
+
+- merges footprints less than 1.5 m apart into one outline (reported as *Combined footprints*), since
+  no walkable ground fits between them and cutting next to a fresh hole is where cuts failed;
+- subtracts ground-level elevated routes (gates, tunnels) from the footprint they pass through, with
+  1.2 m clearance, and cuts the footprint whole when a route covers all of it (it is the object's top);
+- retries a refused footprint as halves (*Recovered cutout group ... as N independent panel(s)*);
+- builds sloped elevated outlines before flat decks and merges touching same-height decks;
+- warns when an elevated outline has *no cutout beneath it* - a stair or wall walk joins the ground
+  through its own structure's hole, so walls and gatehouses need a cutout as well as their outline.
+
+Scenes whose navmesh is the older NMG7 layout (a few multiplayer, test, and interior scenes) cannot be
+baked; the refusal names the format.
+
+The mission you are standing in keeps the navmesh it loaded with. Walk Around and Raid-Scale Battle
+load the bake through the test slot; otherwise load an exported scene.
 
 ### Checking the whole map
 
@@ -245,9 +260,12 @@ This walks the entire baked navmesh, rather than the corner of it a test battle 
 reports each finding with coordinates: ground cut off from the rest of the map, footprints that are
 still walkable, marked areas that are still unwalkable, and broken topology.
 
-Findings are also marked in the scene — a ring with a tall mast, red where movement will break and
-amber for anything else — visible in every edit mode, and hidden again with `csc.navmesh_audit_clear`.
-Run the audit before shipping a scene; use `csc.navtest` afterwards to watch agents actually move.
+Findings are also marked in the scene — a ring with a tall mast, solid heavy orange where movement
+will break and dashed thinner blue for anything else — visible in every edit mode, and hidden again
+with `csc.navmesh_audit_clear`. Run the audit before shipping a scene; then use Walk Around or
+Raid-Scale Battle (or `csc.navtest <project> [enemies]`, which opens the same baked test slot) to watch
+agents actually move. `csc.navtest_at <scene> <px> <py> <ex> <ey>` runs a battle on any scene's own,
+unbaked navmesh.
 
 The Python tools in [`tools/README_NAVMESH.md`](tools/README_NAVMESH.md) are advanced inspection and
 regression tools. Normal authoring and baking happens inside CSC; the C# baker is authoritative,
